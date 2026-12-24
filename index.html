@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Tom & Jerry Ultimate 2.0</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:linear-gradient(145deg,#101b42,#283d72);
+ color:white;font-family:Arial;text-align:center;
+ touch-action:none;user-select:none;
+}
+h2{color:#ffdf55;margin:12px 0 6px}
+#hud{
+ display:flex;justify-content:center;gap:7px;
+ flex-wrap:wrap;margin:10px;
+}
+.stat{
+ background:#ffffff20;border:1px solid #ffffff30;
+ border-radius:12px;padding:9px 12px;font-weight:bold;
+}
+canvas{
+ display:block;width:min(96vw,430px);
+ height:auto;margin:auto;border:4px solid white;
+ border-radius:17px;background:#a6dc76;
+ box-shadow:0 8px 25px #0007;
+}
+.controls{
+ display:flex;justify-content:center;gap:9px;
+ margin:12px auto 5px;
+}
+button{
+ border:0;border-radius:15px;
+ background:linear-gradient(#ffe36a,#ffb72e);
+ color:#402900;font-weight:bold;
+ font-size:23px;padding:12px 16px;
+ box-shadow:0 4px 0 #a76b13;
+ touch-action:none;
+}
+button:active{transform:translateY(3px);box-shadow:none}
+#actions button{font-size:15px;margin:5px}
+#dash{background:linear-gradient(#ff8d55,#ed493d);color:white}
+#info{font-size:14px;padding:0 10px;color:#e6edff}
+</style>
+</head>
+<body>
+
+<h2>🐭 TOM & JERRY ULTIMATE 2.0 🐱</h2>
+
+<div id="hud">
+ <div class="stat">🧀 <span id="score">0</span></div>
+ <div class="stat">❤️ <span id="lives">3</span></div>
+ <div class="stat">🏆 <span id="level">1</span>/10</div>
+ <div class="stat">⭐ <span id="best">0</span></div>
+</div>
+
+<canvas id="game" width="390" height="590"></canvas>
+
+<div class="controls">
+ <button id="left">⬅️</button>
+ <button id="up">⬆️</button>
+ <button id="down">⬇️</button>
+ <button id="right">➡️</button>
+ <button id="dash">⚡</button>
+</div>
+
+<div id="actions">
+ <button id="start">▶ ИГРАТЬ</button>
+ <button id="pause">Ⅱ ПАУЗА</button>
+</div>
+
+<p id="info">Собирай сыр, используй ускорение и убегай от Тома!</p>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const W=390,H=590;
+
+let jerry={x:195,y:510};
+let tom={x:195,y:65};
+let cheese=[];
+let stars=[];
+let particles=[];
+let obstacles=[];
+
+let score=0;
+let lives=3;
+let level=1;
+let best=0;
+
+let running=false;
+let paused=false;
+let ended=false;
+
+let keys={};
+let frame=0;
+let invincible=0;
+let boost=0;
+let dashTime=0;
+let dashCooldown=0;
+
+try{
+ best=Number(localStorage.getItem("tj_best")||0);
+}catch(e){}
+
+function hud(){
+ document.getElementById("score").textContent=score;
+ document.getElementById("lives").textContent=lives;
+ document.getElementById("level").textContent=level;
+ document.getElementById("best").textContent=best;
+}
+
+function randomPos(){
+ return {
+  x:35+Math.random()*320,
+  y:45+Math.random()*500
+ };
+}
+
+function spawnCheese(){
+ let p=randomPos();
+ cheese.push({...p});
+}
+
+function spawnStar(){
+ let p=randomPos();
+ stars.push({...p});
+}
+
+function createObstacles(){
+ obstacles=[
+  {x:45,y:125,w:90,h:35},
+  {x:245,y:210,w:95,h:35},
+  {x:75,y:340,w:75,h:35},
+  {x:245,y:440,w:85,h:30}
+ ];
+}
+
+function startGame(){
+ jerry={x:195,y:510};
+ tom={x:195,y:65};
+ cheese=[];
+ stars=[];
+ particles=[];
+ score=0;
+ lives=3;
+ level=1;
+ frame=0;
+ invincible=120;
+ boost=0;
+ dashTime=0;
+ dashCooldown=0;
+ keys={};
+
+ createObstacles();
+
+ for(let i=0;i<9;i++)spawnCheese();
+ spawnStar();
+
+ running=true;
+ paused=false;
+ ended=false;
+ hud();
+}
+
+function circleRect(x,y,r,o){
+ let cx=Math.max(o.x,Math.min(x,o.x+o.w));
+ let cy=Math.max(o.y,Math.min(y,o.y+o.h));
+ return Math.hypot(x-cx,y-cy)<r;
+}
+
+function moveMouse(p,dx,dy){
+ let nx=p.x+dx;
+ let ny=p.y+dy;
+
+ if(nx<27||nx>363)nx=p.x;
+ if(ny<27||ny>563)ny=p.y;
+
+ let blocked=obstacles.some(o=>circleRect(nx,ny,17,o));
+ if(!blocked){
+  p.x=nx;
+  p.y=ny;
+ }
+}
+
+function drawMouse(p,color,size,angle=0){
+ ctx.save();
+ ctx.translate(p.x,p.y);
+ ctx.rotate(angle);
+ ctx.scale(size,size);
+
+ // Хвост
+ ctx.strokeStyle=color;
+ ctx.lineWidth=4;
+ ctx.beginPath();
+ ctx.moveTo(8,12);
+ ctx.quadraticCurveTo(35,30,28,2);
+ ctx.stroke();
+
+ // Уши и тело
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.arc(-13,-14,10,0,Math.PI*2);
+ ctx.arc(13,-14,10,0,Math.PI*2);
+ ctx.arc(0,0,18,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#ffb2c5";
+ ctx.beginPath();
+ ctx.arc(-13,-14,5,0,Math.PI*2);
+ ctx.arc(13,-14,5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="white";
+ ctx.beginPath();
+ ctx.arc(-7,-3,5,0,Math.PI*2);
+ ctx.arc(7,-3,5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#151515";
+ ctx.beginPath();
+ ctx.arc(-7,-3,2,0,Math.PI*2);
+ ctx.arc(7,-3,2,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#ff9cae";
+ ctx.beginPath();
+ ctx.arc(0,6,4,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+function background(){
+ ctx.fillStyle="#a6dc76";
+ ctx.fillRect(0,0,W,H);
+
+ // Пол
+ for(let x=20;x<W;x+=40){
+  for(let y=20;y<H;y+=40){
+   ctx.fillStyle="#ffffff20";
+   ctx.fillRect(x,y,3,3);
+  }
+ }
+
+ // Стены
+ ctx.fillStyle="#9a5d36";
+ ctx.fillRect(0,0,W,13);
+ ctx.fillRect(0,H-13,W,13);
+ ctx.fillRect(0,0,13,H);
+ ctx.fillRect(W-13,0,13,H);
+
+ // Препятствия
+ obstacles.forEach(o=>{
+  ctx.fillStyle="#9c633c";
+  ctx.fillRect(o.x,o.y,o.w,o.h);
+  ctx.fillStyle="#e7b16a";
+  ctx.fillRect(o.x+5,o.y+5,o.w-10,7);
+  ctx.fillStyle="#754329";
+  ctx.fillRect(o.x,o.y+o.h-7,o.w,7);
+ });
+}
+
+function draw(){
+ background();
+
+ cheese.forEach(q=>{
+  ctx.font="27px Arial";
+  ctx.fillText("🧀",q.x-14,q.y+10);
+ });
+
+ stars.forEach(q=>{
+  ctx.font="27px Arial";
+  ctx.fillText("⭐",q.x-13,q.y+10);
+ });
+
+ particles.forEach(p=>{
+  ctx.globalAlpha=p.life/25;
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,4,0,Math.PI*2);
+  ctx.fill();
+ });
+ ctx.globalAlpha=1;
+
+ if(invincible>0){
+  ctx.strokeStyle="#ffffff";
+  ctx.lineWidth=3;
+  ctx.beginPath();
+  ctx.arc(jerry.x,jerry.y,27,0,Math.PI*2);
+  ctx.stroke();
+ }
+
+ if(boost>0||dashTime>0){
+  ctx.strokeStyle="#ffeb45";
+  ctx.lineWidth=4;
+  ctx.beginPath();
+  ctx.arc(jerry.x,jerry.y,31,0,Math.PI*2);
+  ctx.stroke();
+ }
+
+ drawMouse(jerry,"#a56b37",1);
+ drawMouse(tom,"#778899",1.25);
+
+ if(!running||paused||ended){
+  ctx.fillStyle="#000b";
+  ctx.fillRect(13,13,W-26,H-26);
+  ctx.textAlign="center";
+  ctx.fillStyle="#ffdf55";
+  ctx.font="bold 27px Arial";
+
+  let title=ended?"ИГРА ОКОНЧЕНА":
+             paused?"ПАУЗА":"TOM & JERRY";
+
+  ctx.fillText(title,195,230);
+  ctx.fillStyle="white";
+  ctx.font="18px Arial";
+
+  ctx.fillText(
+   ended?"Твой счёт: "+score:
+   paused?"Нажми ПАУЗА":
+   "Помоги Джерри!",
+   195,270
+  );
+
+  ctx.font="15px Arial";
+  ctx.fillText(
+   ended?"Нажми ИГРАТЬ для новой игры":
+   "Нажми кнопку ИГРАТЬ",
+   195,310
+  );
+  ctx.textAlign="left";
+ }
+}
+
+function addParticles(x,y,color){
+ for(let i=0;i<9;i++){
+  particles.push({
+   x:x,y:y,
+   vx:(Math.random()-.5)*5,
+   vy:(Math.random()-.5)*5,
+   color:color,life:25
+  });
+ }
+}
+
+function update(){
+ if(!running||paused||ended)return;
+
+ frame++;
+
+ if(invincible>0)invincible--;
+ if(boost>0)boost--;
+ if(dashTime>0)dashTime--;
+ if(dashCooldown>0)dashCooldown--;
+
+ let speed=boost>0?6.5:4;
+
+ if(dashTime>0)speed=11;
+
+ let dx=0,dy=0;
+ if(keys.left)dx--;
+ if(keys.right)dx++;
+ if(keys.up)dy--;
+ if(keys.down)dy++;
+
+ if(dx&&dy){
+  dx*=.707;
+  dy*=.707;
+ }
+
+ moveMouse(jerry,dx*speed,dy*speed);
+
+ // Том преследует Джерри
+ let tx=jerry.x-tom.x;
+ let ty=jerry.y-tom.y;
+ let distance=Math.hypot(tx,ty)||1;
+
+ let tomSpeed=1.15+level*.19;
+
+ let mx=tx/distance*tomSpeed;
+ let my=ty/distance*tomSpeed;
+
+ // Небольшой обход препятствий
+ let oldX=tom.x,oldY=tom.y;
+ moveMouse(tom,mx,my);
+
+ if(tom.x===oldX&&tom.y===oldY){
+  moveMouse(tom,my,-mx);
+  if(tom.x===oldX&&tom.y===oldY){
+   moveMouse(tom,-my,mx);
+  }
+ }
+
+ // Сыр
+ let collected=0;
+ cheese=cheese.filter(q=>{
+  if(Math.hypot(jerry.x-q.x,jerry.y-q.y)<29){
+   collected++;
+   addParticles(q.x,q.y,"#ffe45c");
+   return false;
+  }
+  return true;
+ });
+
+ if(collected){
+  score+=collected*10;
+
+  for(let i=0;i<collected;i++)spawnCheese();
+
+  let newLevel=Math.min(10,1+Math.floor(score/100));
+
+  if(newLevel>level){
+   level=newLevel;
+   spawnStar();
+   document.getElementById("info").textContent=
+    "🎉 Новый уровень "+level+"!";
+  }
+  hud();
+ }
+
+ // Звёзды
+ let found=0;
+ stars=stars.filter(q=>{
+  if(Math.hypot(jerry.x-q.x,jerry.y-q.y)<30){
+   found++;
+   addParticles(q.x,q.y,"#ffdf55");
+   return false;
+  }
+  return true;
+ });
+
+ if(found){
+  score+=found*50;
+  boost=240;
+  for(let i=0;i<found;i++)spawnStar();
+  hud();
+ }
+
+ // Частицы
+ particles=particles.filter(p=>{
+  p.x+=p.vx;
+  p.y+=p.vy;
+  p.life--;
+  return p.life>0;
+ });
+
+ // Столкновение с Томом
+ let hit=Math.hypot(jerry.x-tom.x,jerry.y-tom.y);
+
+ if(hit<37&&invincible===0){
+  lives--;
+  invincible=120;
+  addParticles(jerry.x,jerry.y,"#ff5555");
+
+  jerry={x:195,y:510};
+  tom={x:195,y:65};
+
+  hud();
+
+  if(lives<=0){
+   ended=true;
+   running=false;
+
+   if(score>best){
+    best=score;
+    try{
+     localStorage.setItem("tj_best",String(best));
+    }catch(e){}
+   }
+   hud();
+  }
+ }
+}
+
+function useDash(){
+ if(!running||paused||ended||dashCooldown>0)return;
+
+ dashTime=13;
+ dashCooldown=65;
+}
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+function bind(id,key){
+ const b=document.getElementById(id);
+
+ b.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  keys[key]=true;
+  try{b.setPointerCapture(e.pointerId)}catch(err){}
+ });
+
+ ["pointerup","pointercancel","lostpointercapture"].forEach(ev=>{
+  b.addEventListener(ev,()=>{
+   keys[key]=false;
+  });
+ });
+}
+
+bind("left","left");
+bind("right","right");
+bind("up","up");
+bind("down","down");
+
+document.getElementById("dash").addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ useDash();
+});
+
+document.addEventListener("keydown",e=>{
+ const k={
+  ArrowLeft:"left",
+  ArrowRight:"right",
+  ArrowUp:"up",
+  ArrowDown:"down"
+ }[e.key];
+
+ if(k){
+  keys[k]=true;
+  e.preventDefault();
+ }
+
+ if(e.code==="Space"){
+  e.preventDefault();
+  useDash();
+ }
+});
+
+document.addEventListener("keyup",e=>{
+ const k={
+  ArrowLeft:"left",
+  ArrowRight:"right",
+  ArrowUp:"up",
+  ArrowDown:"down"
+ }[e.key];
+
+ if(k)keys[k]=false;
+});
+
+document.getElementById("start").onclick=startGame;
+
+document.getElementById("pause").onclick=()=>{
+ if(ended){
+  startGame();
+ }else if(running){
+  paused=!paused;
+ }
+};
+
+hud();
+draw();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
